@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="id"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Absensi Pabrik</title>
+<style>
+:root{color-scheme:light;--bg:#eef1f0;--fg:#14211f;--box:#fff;--a:#f2b705}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101817;--fg:#e8efed;--box:#1b2725}}
+body{font:16px system-ui,sans-serif;background:var(--bg);color:var(--fg);max-width:480px;margin:auto;padding:16px}
+video{width:100%;border:6px solid var(--a);border-radius:12px;transform:scaleX(-1)}
+input,button{box-sizing:border-box;width:100%;font:inherit;padding:12px;margin:5px 0;border-radius:8px;border:1px solid #889}
+input{background:var(--box);color:var(--fg)}
+button{background:var(--a);color:#14211f;border:0;font-weight:700}
+button:disabled{opacity:.5}
+input[type=checkbox]{width:auto}
+#info{font-size:1.2rem;font-weight:700;min-height:1.5em}
+li{background:var(--box);list-style:none;padding:10px;margin:6px 0;border-radius:8px}
+ul{padding:0}
+</style></head><body>
+<h1>Absensi pabrik</h1>
+<input id="pin" type="password" inputmode="numeric" placeholder="PIN admin">
+<video id="cam" autoplay muted playsinline></video>
+<p id="info" role="status">Memuat model wajah…</p>
+<button id="bAbsen" disabled>Absen masuk / pulang</button>
+
+<details><summary>Daftarkan karyawan</summary>
+<input id="id" placeholder="ID, contoh K001"><input id="nama" placeholder="Nama">
+<label><input id="setuju" type="checkbox"> Karyawan setuju data wajahnya disimpan</label>
+<button id="bDaftar" disabled>Simpan wajah</button></details>
+
+<details><summary>Rekap dan data karyawan</summary>
+<input id="tgl" type="date"><button id="bRekap">Tampilkan rekap</button>
+<ul id="list"></ul></details>
+
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/dist/face-api.js"></script>
+<script>
+// GANTI dengan URL Web App dari Apps Script (berakhiran /exec)
+const API = 'GANTI_URL';
+const $ = id => document.getElementById(id);
+const info = t => $('info').textContent = t;
+
+async function mulai() {
+  try {
+    const M = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/model/';
+    await Promise.all([faceapi.nets.tinyFaceDetector.loadFromUri(M),
+      faceapi.nets.faceLandmark68Net.loadFromUri(M),
+      faceapi.nets.faceRecognitionNet.loadFromUri(M)]);
+    $('cam').srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+    await $('cam').play();
+    $('bAbsen').disabled = $('bDaftar').disabled = false;
+    info('Siap. Hadapkan wajah ke kamera.');
+  } catch (e) { info('Gagal memuat: cek internet dan izin kamera. ' + e.message); }
+}
+
+async function wajah() {
+  const h = await faceapi.detectAllFaces($('cam'), new faceapi.TinyFaceDetectorOptions())
+    .withFaceLandmarks().withFaceDescriptors();
+  if (h.length !== 1) throw new Error(h.length ? 'Hanya boleh satu wajah' : 'Wajah tidak terlihat');
+  return Array.from(h[0].descriptor);
+}
+
+async function kirim(data) {
+  if (!$('pin').value) throw new Error('Isi PIN dulu');
+  const r = await fetch(API, { method: 'POST', body: JSON.stringify({ ...data, pin: $('pin').value }) });
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.pesan);
+  return j.hasil;
+}
+
+function aksi(tombol, fn) {
+  $(tombol).onclick = async () => {
+    $(tombol).disabled = true; info('Memproses…');
+    try { await fn(); } catch (e) { info(e.message); }
+    $(tombol).disabled = false;
+  };
+}
+
+aksi('bAbsen', async () => info(await kirim({ aksi: 'absen', wajah: await wajah() })));
+aksi('bDaftar', async () => {
+  if (!$('setuju').checked) throw new Error('Minta persetujuan karyawan dulu');
+  info(await kirim({ aksi: 'daftar', id: $('id').value, nama: $('nama').value, wajah: await wajah() }));
+  $('id').value = $('nama').value = ''; $('setuju').checked = false;
+});
+
+function item(teks) {
+  const li = document.createElement('li'); li.textContent = teks; $('list').append(li); return li;
+}
+async function rekap() {
+  const d = await kirim({ aksi: 'rekap', tanggal: $('tgl').value });
+  $('list').textContent = '';
+  item('Hadir: ' + d.absensi.length + ' catatan');
+  d.absensi.forEach(r => item(`${r[1]}: masuk ${r[3]}, pulang ${r[4] || '-'} (${r[5]})`));
+  item('Karyawan terdaftar: ' + d.karyawan.length);
+  d.karyawan.forEach(([id, nama]) => {
+    const b = document.createElement('button'); b.textContent = 'Hapus';
+    let yakin = false;
+    b.onclick = async () => {
+      if (!yakin) { yakin = true; b.textContent = 'Tekan lagi untuk hapus'; return; }
+      try { info(await kirim({ aksi: 'hapus', id })); await rekap(); } catch (e) { info(e.message); }
+    };
+    item(`${id} ${nama}`).append(b);
+  });
+  info('Rekap dimuat');
+}
+aksi('bRekap', rekap);
+mulai();
+</script></body></html>
